@@ -505,3 +505,19 @@ The fake productivity app becomes an absurd office machine.
 ```
 
 If the chain is unclear, the implementation needs refinement even if the code technically works.
+
+---
+
+## Patch 1 Rules
+
+These rules are now part of the V1 guardrails:
+
+- Do not solve paper interaction with a visible input or textarea.
+- The visible paper must be state-rendered fake document UI.
+- The active typing blank must appear inside the document flow where possible.
+- Completion feedback must not change the completion rule.
+- During stamp and paper transition states, keyboard input must be ignored instead of buffered.
+- Word Prediction logic must use the same prediction value shown to the player.
+- Auto Correct must not instantly clean all errors on purchase.
+- Auto Correct must fix only its displayed per-document limit and reset that usage count on each new document.
+- Auto Correct must show the existing wrong/error visual for 0.5 seconds before correction.

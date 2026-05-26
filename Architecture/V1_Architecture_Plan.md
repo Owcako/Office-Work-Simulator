@@ -614,3 +614,14 @@ I buy utilities and employees.
 The system produces faster.
 The fake productivity app becomes an absurd office machine.
 ```
+
+---
+
+# Patch 1 Architecture Notes
+
+- The visible paper is state-rendered UI, not a browser-managed input.
+- Keydown events feed the input buffer; the engine remains the owner of typing, wrapping, completion, and upgrades.
+- Completion now has staged UI state: active paper, 1-second stamp, quick paper flight, then the incoming document becomes active.
+- Transition-time keypresses are ignored so they cannot alter either the outgoing or incoming document.
+- Word Prediction and Auto Correct expose helper calculations so UI labels and gameplay behavior use the same values.
+- Auto Correct tracks usage on the document state so the per-document limit resets with each new document.

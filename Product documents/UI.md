@@ -691,3 +691,18 @@ These are not blockers for V1 unless the team wants to finalize the full game di
 * How much ribbon bloat should the full game allow before it becomes unreadable?
 * Should late-game chaos be funny clutter, system collapse, or smooth automation overload?
 * Should the ending be a hard ending or an unlock into endless mode?
+
+---
+
+# Patch 1 UI Updates
+
+The V1 paper interaction now has these locked details:
+
+- The paper must not show a visible input or textarea.
+- The paper should feel like a portrait fake document, with thin black skeleton words and small gaps.
+- The active typing blank should sit inside the document flow, not in a separate form field.
+- On completion, a red Done stamp appears inside the lower-right area of the paper, rotated 45 degrees.
+- The Done stamp gets 1 second before the paper movement starts.
+- The old paper moves out to the right while the new paper moves in from the left immediately.
+- The paper transition should move only; it should not fade.
+- Auto Correct keeps the current error/corrected visual language and shows the wrong state for 0.5 seconds before correction.

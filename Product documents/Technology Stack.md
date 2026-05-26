@@ -526,3 +526,18 @@ Good Vitest targets:
 Do not add UI testing libraries for the prototype.
 
 Manual end-to-end testing is defined in `Test.md`.
+
+---
+
+# Patch 1 Technical Updates
+
+These behavior details are now part of the V1 implementation contract:
+
+- The paper UI is rendered from game state with normal layout elements, not a visible input or textarea.
+- Browser keydown events feed the typing buffer; the visible paper is only a game surface.
+- The active typing target appears inside the fake document flow.
+- Completed documents first show a Done stamp for 1 second.
+- After the stamp, the old paper exits right while the new paper enters from the left immediately.
+- Keyboard input is ignored while the paper is stamping or moving.
+- Word Prediction uses the same prediction amount displayed in the upgrade UI.
+- Auto Correct fixes only its displayed number of errors per document, waits 0.5 seconds before showing the correction, and resets that counter on each new document.

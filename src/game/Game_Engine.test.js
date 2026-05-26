@@ -3,7 +3,11 @@ import {
     Calculate_Employee_Price,
     Calculate_Required_Input_Units,
     Calculate_Upgrade_Price,
+    Autocorrect_Delay_Seconds,
     Create_Game_State,
+    Done_Stamp_Seconds,
+    Get_Autocorrect_Limit,
+    Get_Word_Prediction_Units,
     Is_Valid_Typing_Key
 } from "./Game_Data.js";
 import {
@@ -69,8 +73,15 @@ describe("core gameplay", () =>
 
         expect(State.documents_completed).toBe(1);
         expect(State.money).toBeGreaterThan(0);
+        expect(State.document.progress).toBe(100);
+        expect(State.ui.paper_phase).toBe("stamp");
+
+        State = Apply_Frame({State, Delta_Seconds: Done_Stamp_Seconds});
+        State = Apply_Frame({State, Delta_Seconds: 1});
+
         expect(State.document.progress).toBe(0);
         expect(State.document.required_input_units).toBe(12);
+        expect(State.ui.paper_phase).toBe("active");
     });
 
     it("allows exact-price upgrade and employee purchases", () =>
@@ -107,7 +118,8 @@ describe("core gameplay", () =>
         State = Apply_Typing_Input({State, Input_Units: 9});
 
         expect(State.documents_completed).toBe(1);
-        expect(State.document.required_input_units).toBe(12);
+        expect(State.ui.incoming_document.required_input_units).toBe(12);
+        expect(Get_Word_Prediction_Units({Level: State.upgrades.word_prediction.level})).toBe(2);
     });
 
     it("debug completion uses the normal completion path", () =>
@@ -119,5 +131,66 @@ describe("core gameplay", () =>
         expect(State.documents_completed).toBe(1);
         expect(State.money).toBeGreaterThan(0);
         expect(State.ui.money_events.length).toBeGreaterThan(0);
+        expect(State.ui.paper_phase).toBe("stamp");
+    });
+
+    it("ignores typing input while a completed paper is transitioning", () =>
+    {
+        let State = Create_Game_State();
+
+        State = Complete_Current_Document({State});
+        State = Apply_Typing_Input({State, Input_Units: 5});
+
+        expect(State.document.progress).toBe(100);
+        expect(State.ui.incoming_document.typed_input_units).toBe(0);
+    });
+
+    it("uses displayed upgrade values for prediction and autocorrect", () =>
+    {
+        expect(Get_Word_Prediction_Units({Level: 4})).toBe(5);
+        expect(Get_Autocorrect_Limit({Level: 3})).toBe(3);
+    });
+
+    it("limits autocorrect per document and resets on the next document", () =>
+    {
+        let State = Create_Game_State();
+
+        State.documents_completed = 10;
+        State.document.required_input_units = 100;
+        State.upgrades.autocorrect.level = 1;
+
+        let Original_Random = Math.random;
+
+        Math.random = () => 0;
+
+        State = Apply_Typing_Input({State, Input_Units: 20});
+
+        Math.random = Original_Random;
+
+        let Correctable_Words = State.document.lines
+            .flatMap((Line) => Line.words)
+            .filter((Word) => Word.correction_status === "corrected");
+        let Remaining_Errors = State.document.lines
+            .flatMap((Line) => Line.words)
+            .filter((Word) => Word.status === "error" && !Word.correction_timer);
+
+        expect(State.document.autocorrect_used).toBe(1);
+        expect(Correctable_Words.length).toBe(1);
+        expect(Correctable_Words[0].status).toBe("error");
+        expect(Remaining_Errors.length).toBeGreaterThan(0);
+
+        State = Apply_Frame({State, Delta_Seconds: Autocorrect_Delay_Seconds});
+
+        Correctable_Words = State.document.lines
+            .flatMap((Line) => Line.words)
+            .filter((Word) => Word.correction_status === "corrected");
+
+        expect(Correctable_Words[0].status).toBe("corrected");
+
+        State = Complete_Current_Document({State});
+        State = Apply_Frame({State, Delta_Seconds: Done_Stamp_Seconds});
+        State = Apply_Frame({State, Delta_Seconds: 1});
+
+        expect(State.document.autocorrect_used).toBe(0);
     });
 });

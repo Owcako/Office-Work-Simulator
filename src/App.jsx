@@ -3,7 +3,9 @@ import {Box, Button, HStack, Stack, Text} from "@chakra-ui/react";
 import {
     Calculate_Employee_Price,
     Create_Game_State,
+    Get_Autocorrect_Limit,
     Get_Upgrade_Price,
+    Get_Word_Prediction_Units,
     Is_Valid_Typing_Key,
     Upgrade_Definitions
 } from "./game/Game_Data.js";
@@ -242,32 +244,83 @@ function Document_Counter({State})
 
 function Paper_Document({State})
 {
+    let Is_Flight = State.ui.paper_phase === "flight";
+
     return (
-        <Box className={`paper document-${State.document.slide_key}`}>
-            {State.document.completion_flash > 0 && <Box className="done-stamp">DONE</Box>}
-            {State.document.instruction_visible && (
+        <Box className={Is_Flight ? "paper-stage flight-stage" : "paper-stage"}>
+            <Paper_Surface
+                State={State}
+                Document={State.document}
+                Motion_Class={Is_Flight ? "paper-out" : ""}
+                Show_Stamp={State.document.completion_flash > 0}
+            />
+            {Is_Flight && State.ui.incoming_document && (
+                <Paper_Surface
+                    State={State}
+                    Document={State.ui.incoming_document}
+                    Motion_Class="paper-in"
+                    Show_Stamp={false}
+                />
+            )}
+        </Box>
+    );
+}
+
+function Paper_Surface({State, Document, Motion_Class, Show_Stamp})
+{
+    return (
+        <Box className={`paper ${Motion_Class} document-${Document.slide_key}`}>
+            {Show_Stamp && <Box className="done-stamp">DONE</Box>}
+            {Document.instruction_visible && (
                 <Box className="first-instruction">Press any letter key to start working.</Box>
             )}
             <Stack className="fake-lines">
-                {State.document.lines.map((Line) => (
-                    <HStack className="fake-line" key={Line.id}>
-                        {Line.words.map((Word) => (
-                            <span className={`fake-word ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
-                        ))}
-                    </HStack>
+                {Document.lines.map((Line, Index) => (
+                    <Paper_Line
+                        State={State}
+                        Document={Document}
+                        Line={Line}
+                        Is_Last_Line={Index === Document.lines.length - 1}
+                        key={Line.id}
+                    />
                 ))}
-                {State.document.active_word && (
-                    <HStack className="fake-line active-line">
-                        <span
-                            className={`fake-word active ${State.document.active_word.status}`}
-                            style={{width: `${Math.max(8, State.document.active_word.units * 7)}px`}}
-                        />
-                        <span className="cursor" />
-                        {State.ui.ghost_timer > 0 && <span className="fake-word ghost" style={{width: "54px"}} />}
-                    </HStack>
-                )}
             </Stack>
         </Box>
+    );
+}
+
+function Paper_Line({State, Document, Line, Is_Last_Line})
+{
+    let Active_Word = Is_Last_Line ? Document.active_word : null;
+    let Prediction_Units = Get_Word_Prediction_Units({
+        Level: State.upgrades.word_prediction.level
+    });
+
+    return (
+        <HStack className={Active_Word || Is_Last_Line ? "fake-line active-line" : "fake-line"}>
+            {Line.words.map((Word) => (
+                <span className={`fake-word ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
+            ))}
+            {Active_Word ? (
+                <>
+                    <span
+                        className={`fake-word active ${Active_Word.status}`}
+                        style={{width: `${Math.max(8, Active_Word.units * 6)}px`}}
+                    />
+                    <span className="cursor" />
+                    {State.ui.ghost_timer > 0 && Prediction_Units > 0 && (
+                        <span className="fake-word ghost" style={{width: `${Math.max(18, Prediction_Units * 6)}px`}} />
+                    )}
+                </>
+            ) : (
+                Is_Last_Line && (
+                    <>
+                        <span className="typing-blank" />
+                        <span className="cursor" />
+                    </>
+                )
+            )}
+        </HStack>
     );
 }
 
@@ -314,10 +367,10 @@ function Get_Upgrade_Effect_Text({Upgrade_Id, Level})
 {
     if (Upgrade_Id === "word_prediction")
     {
-        return Level > 0 ? `+${1 + Level} ghost units / streak` : "Adds ghost text";
+        return Level > 0 ? `Predicts ${Get_Word_Prediction_Units({Level})} units` : "Adds ghost text";
     }
 
-    return Level > 0 ? `Fixes ${Level} red errors` : "Fixes red errors";
+    return Level > 0 ? `Fixes ${Get_Autocorrect_Limit({Level})} errors/doc` : "Fixes red errors";
 }
 
 function Employee_Bar({State})

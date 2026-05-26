@@ -2,11 +2,16 @@ import {
     Calculate_Document_Payout,
     Calculate_Employee_Price,
     Calculate_Error_Count,
+    Autocorrect_Delay_Seconds,
     Create_Document,
     Create_Game_State,
     Create_Line,
+    Done_Stamp_Seconds,
+    Get_Autocorrect_Limit,
     Get_Upgrade_Price,
+    Get_Word_Prediction_Units,
     Max_Line_Width,
+    Paper_Flight_Seconds,
     Space_Width,
     Upgrade_Definitions,
     Width_Per_Unit
@@ -33,11 +38,12 @@ function Create_Fake_Word({State})
     let Error_Count = Calculate_Error_Count({Documents_Completed: State.documents_completed});
     let Should_Error = Error_Count > 0 && Math.random() < Math.min(0.32, Error_Count * 0.08);
     let Status = Should_Error ? "error" : "normal";
-    let Autocorrect_Level = State.upgrades.autocorrect.level;
+    let Autocorrect_Limit = Get_Autocorrect_Limit({Level: State.upgrades.autocorrect.level});
+    let Should_Autocorrect = Status === "error" && State.document.autocorrect_used < Autocorrect_Limit;
 
-    if (Status === "error" && Autocorrect_Level > 0)
+    if (Should_Autocorrect)
     {
-        Status = Autocorrect_Level >= 5 ? "bonus" : "corrected";
+        State.document.autocorrect_used += 1;
     }
 
     return {
@@ -46,7 +52,11 @@ function Create_Fake_Word({State})
         units: 0,
         width: Target_Units * Width_Per_Unit,
         status: Status,
-        ghost: false
+        ghost: false,
+        correction_timer: Should_Autocorrect ? Autocorrect_Delay_Seconds : 0,
+        correction_status: Should_Autocorrect
+            ? State.upgrades.autocorrect.level >= 5 ? "bonus" : "corrected"
+            : null
     };
 }
 
@@ -97,6 +107,11 @@ export function Apply_Typing_Input({State, Input_Units, Is_Player_Input = true})
 {
     let Next_State = Clone_State({State});
 
+    if (Next_State.ui.paper_phase !== "active")
+    {
+        return Next_State;
+    }
+
     for (let Index = 0; Index < Input_Units; Index += 1)
     {
         Add_One_Input_Unit({State: Next_State});
@@ -117,7 +132,9 @@ export function Apply_Typing_Input({State, Input_Units, Is_Player_Input = true})
 
             if (Next_State.upgrades.word_prediction.level > 0)
             {
-                let Bonus_Input = 1 + Next_State.upgrades.word_prediction.level;
+                let Bonus_Input = Get_Word_Prediction_Units({
+                    Level: Next_State.upgrades.word_prediction.level
+                });
                 Next_State.ui.ghost_timer = 1;
                 Next_State = Apply_Typing_Input({
                     State: Next_State,
@@ -134,6 +151,12 @@ export function Apply_Typing_Input({State, Input_Units, Is_Player_Input = true})
 export function Complete_Current_Document({State})
 {
     let Next_State = Clone_State({State});
+
+    if (Next_State.ui.paper_phase !== "active")
+    {
+        return Next_State;
+    }
+
     let Payout = Calculate_Document_Payout({State: Next_State});
     let Next_Documents_Completed = Next_State.documents_completed + 1;
 
@@ -141,12 +164,14 @@ export function Complete_Current_Document({State})
     Next_State.documents_completed = Next_Documents_Completed;
     Next_State.player_keypress_streak = 0;
     Next_State.document.completion_flash = 1;
+    Next_State.document.progress = 100;
     Next_State.ui.document_stamp = 1;
     Add_Money_Event({State: Next_State, Amount: Payout, Label: `+$${Payout}`});
-    Next_State.document = Create_Document({Documents_Completed: Next_Documents_Completed});
-    Next_State.document.instruction_visible = false;
-    Next_State.document.slide_key = Next_Documents_Completed;
-    Next_State.document.completion_flash = 1;
+    Next_State.ui.paper_phase = "stamp";
+    Next_State.ui.paper_timer = 0;
+    Next_State.ui.incoming_document = Create_Document({Documents_Completed: Next_Documents_Completed});
+    Next_State.ui.incoming_document.instruction_visible = false;
+    Next_State.ui.incoming_document.slide_key = Next_Documents_Completed;
     Next_State.ui.zoom = Next_Documents_Completed > 25 ? 0.75 : Next_Documents_Completed > 10 ? 0.9 : 1;
 
     return Next_State;
@@ -177,22 +202,6 @@ export function Buy_Upgrade({State, Upgrade_Id})
         age: 0
     });
     Add_Money_Event({State: Next_State, Amount: -Price, Label: `-$${Price}`});
-
-    if (Upgrade_Id === "autocorrect")
-    {
-        Next_State.document.lines.forEach((Line) =>
-        {
-            Line.words = Line.words.map((Word) =>
-            {
-                if (Word.status !== "error")
-                {
-                    return Word;
-                }
-
-                return {...Word, status: Next_State.upgrades.autocorrect.level >= 5 ? "bonus" : "corrected"};
-            });
-        });
-    }
 
     return Next_State;
 }
@@ -239,6 +248,9 @@ export function Apply_Frame({State, Delta_Seconds})
 {
     let Next_State = Clone_State({State});
 
+    Update_Paper_Phase({State: Next_State, Delta_Seconds});
+    Update_Autocorrect_Timers({State: Next_State, Delta_Seconds});
+
     Next_State.employees.tick_timer += Delta_Seconds;
 
     if (Next_State.employees.count > 0 && Next_State.employees.tick_timer >= 5)
@@ -263,6 +275,65 @@ export function Apply_Frame({State, Delta_Seconds})
     Next_State.document.completion_flash = Math.max(0, Next_State.document.completion_flash - Delta_Seconds);
 
     return Next_State;
+}
+
+function Update_Paper_Phase({State, Delta_Seconds})
+{
+    if (State.ui.paper_phase === "active")
+    {
+        return;
+    }
+
+    State.ui.paper_timer += Delta_Seconds;
+
+    if (State.ui.paper_phase === "stamp" && State.ui.paper_timer >= Done_Stamp_Seconds)
+    {
+        State.ui.paper_phase = "flight";
+        State.ui.paper_timer = 0;
+        return;
+    }
+
+    if (State.ui.paper_phase === "flight" && State.ui.paper_timer >= Paper_Flight_Seconds)
+    {
+        State.document = State.ui.incoming_document;
+        State.ui.incoming_document = null;
+        State.ui.paper_phase = "active";
+        State.ui.paper_timer = 0;
+    }
+}
+
+function Update_Autocorrect_Timers({State, Delta_Seconds})
+{
+    function Update_Word({Word})
+    {
+        if (!Word.correction_timer || Word.correction_timer <= 0)
+        {
+            return Word;
+        }
+
+        let Next_Timer = Word.correction_timer - Delta_Seconds;
+
+        if (Next_Timer > 0)
+        {
+            return {...Word, correction_timer: Next_Timer};
+        }
+
+        return {
+            ...Word,
+            status: Word.correction_status,
+            correction_timer: 0
+        };
+    }
+
+    State.document.lines = State.document.lines.map((Line) => ({
+        ...Line,
+        words: Line.words.map((Word) => Update_Word({Word}))
+    }));
+
+    if (State.document.active_word)
+    {
+        State.document.active_word = Update_Word({Word: State.document.active_word});
+    }
 }
 
 export function Add_Debug_Money({State, Amount})

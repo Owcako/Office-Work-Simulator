@@ -1279,3 +1279,21 @@ The fake productivity app becomes an absurd office machine.
 If that chain is clear, the prototype is working.
 
 If the chain is technically present but the player cannot feel it, the feature needs refinement.
+
+---
+
+# Patch 1 Regression Checks
+
+Run these checks after changing paper interaction, completion feedback, or upgrade behavior:
+
+- Confirm no visible input or textarea appears inside the paper.
+- Confirm keyboard input changes the state-rendered fake document.
+- Confirm the active blank appears inside the fake document flow.
+- Confirm the Done stamp appears inside the lower-right paper area for about 1 second.
+- Confirm the old paper exits right and the new paper enters from the left without fading.
+- Confirm typing during the stamp or paper transition is ignored.
+- Confirm Word Prediction uses the same amount displayed in the upgrade card.
+- Confirm Auto Correct does not fix every error immediately on purchase.
+- Confirm Auto Correct fixes only its displayed per-document limit.
+- Confirm Auto Correct shows the wrong state for about 0.5 seconds before correction.
+- Confirm Auto Correct usage resets when the next document becomes active.
