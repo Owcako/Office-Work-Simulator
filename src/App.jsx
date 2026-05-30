@@ -1,5 +1,8 @@
+// 1. Import: React/Chakra libraries -> App component tree -> visual shell and state lifecycle.
 import {useEffect, useRef, useState} from "react";
 import {Box, Button, HStack, Stack, Text} from "@chakra-ui/react";
+
+// 1. Import: Game_Data contracts -> App display helpers -> UI labels/prices/input validation stay aligned with engine rules.
 import {
     Calculate_Employee_Price,
     Create_Game_State,
@@ -9,6 +12,8 @@ import {
     Is_Valid_Typing_Key,
     Upgrade_Definitions
 } from "./game/Game_Data.js";
+
+// 1. Import: Game_Engine actions -> App handlers/frame loop -> game state is changed outside presentational components.
 import {
     Add_Debug_Money,
     Add_Employees,
@@ -23,14 +28,19 @@ import {
     Toggle_Debug
 } from "./game/Game_Engine.js";
 
+// 2. React: root App owns state/buffers -> passes state and handlers to Office_Work_View -> child components only consume props.
 function App()
 {
+    // 1. Creation: Create_Game_State -> React Game_State -> all rendered UI and engine actions share one root state.
     const [Game_State, Set_Game_State] = useState(() => Create_Game_State());
+    // 2. Input: Refs hold runtime input/frame data between browser events and the frame loop without becoming render state.
     const Input_Buffer = useRef({pending_keypresses: 0});
     const Last_Frame_Time = useRef(0);
 
+    // 2. Input: window keydown listener -> input buffer/debug toggle -> engine consumes buffered input later.
     useEffect(() =>
     {
+        // 2. Input: Keydown either toggles debug or fills the buffer; normal typing does not directly update React state.
         function On_Key_Down(Event)
         {
             if (Event.key === "`")
@@ -61,12 +71,14 @@ function App()
         };
     }, []);
 
+    // 3. Frame: requestAnimationFrame -> Apply_Typing_Input and Apply_Frame -> React receives one next state snapshot per frame.
     useEffect(() =>
     {
         let Animation_Id = 0;
 
         function Run_Frame(Time)
         {
+            // 3. Frame: Each frame consumes pending input first, then lets the engine advance timers and feedback.
             let Delta_Seconds = Last_Frame_Time.current ? (Time - Last_Frame_Time.current) / 1000 : 0;
             let Pending_Keypresses = Input_Buffer.current.pending_keypresses;
 
@@ -100,16 +112,19 @@ function App()
         };
     }, []);
 
+    // 3. Upgrade: Upgrade_Sidebar click -> App handler -> Buy_Upgrade engine action.
     function Handle_Buy_Upgrade({Upgrade_Id})
     {
         Set_Game_State((State) => Buy_Upgrade({State, Upgrade_Id}));
     }
 
+    // 3. Employee: employee card click -> App handler -> Hire_Employee engine action.
     function Handle_Hire_Employee()
     {
         Set_Game_State((State) => Hire_Employee({State}));
     }
 
+    // 3. Debug: Debug_Panel button -> App command router -> matching engine/debug action.
     function Handle_Debug_Action({Action})
     {
         Set_Game_State((State) =>
@@ -149,6 +164,7 @@ function App()
     }
 
     return (
+        // 2. Pass: App root state/handlers -> Office_Work_View -> presentational child components.
         <Office_Work_View
             State={Game_State}
             On_Buy_Upgrade={Handle_Buy_Upgrade}
@@ -158,8 +174,10 @@ function App()
     );
 }
 
+// 2. React: Office_Work_View receives root state -> splits data into overlays/editor/sidebar/bottom bar; this is the top-level presentational parent.
 function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Action})
 {
+    // 4. Consumption: Derived display values are calculated at the view boundary before being passed to child UI sections.
     let Employee_Price = Calculate_Employee_Price({Employees_Count: State.employees.count});
     let Progress = Math.round(State.document.progress);
 
@@ -217,6 +235,7 @@ function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Act
     );
 }
 
+// 2. React: root state -> Money_Overlay -> current money and transient transaction children.
 function Money_Overlay({State})
 {
     return (
@@ -232,6 +251,7 @@ function Money_Overlay({State})
     );
 }
 
+// 2. React: root state -> Document_Counter -> completed document count and counter stamp feedback.
 function Document_Counter({State})
 {
     return (
@@ -242,8 +262,10 @@ function Document_Counter({State})
     );
 }
 
+// 2. React: root state -> Paper_Document -> outgoing/incoming paper surfaces based on paper lifecycle.
 function Paper_Document({State})
 {
+    // 4. Consumption: Paper phase decides whether React renders one active paper or the outgoing/incoming pair.
     let Is_Flight = State.ui.paper_phase === "flight";
 
     return (
@@ -252,7 +274,7 @@ function Paper_Document({State})
                 State={State}
                 Document={State.document}
                 Motion_Class={Is_Flight ? "paper-out" : ""}
-                Show_Stamp={State.document.completion_flash > 0}
+                Show_Stamp={State.ui.paper_phase !== "active" || State.document.completion_flash > 0}
             />
             {Is_Flight && State.ui.incoming_document && (
                 <Paper_Surface
@@ -266,6 +288,7 @@ function Paper_Document({State})
     );
 }
 
+// 2. React: document prop -> Paper_Surface -> paper content children; this component consumes one document object regardless of active/incoming role.
 function Paper_Surface({State, Document, Motion_Class, Show_Stamp})
 {
     return (
@@ -275,31 +298,62 @@ function Paper_Surface({State, Document, Motion_Class, Show_Stamp})
                 <Box className="first-instruction">Press any letter key to start working.</Box>
             )}
             <Stack className="fake-lines">
-                {Document.lines.map((Line, Index) => (
-                    <Paper_Line
-                        State={State}
-                        Document={Document}
-                        Line={Line}
-                        Is_Last_Line={Index === Document.lines.length - 1}
-                        key={Line.id}
-                    />
+                {Document.lines.map((Line) => (
+                    <Paper_Static_Line Line={Line} key={Line.id} />
+                ))}
+                {/* 2. Pass: document.typing_lines and active_word -> Paper_Typing_Section -> player-owned black text section. */}
+                <Paper_Typing_Section State={State} Document={Document} />
+                {Document.trailing_lines.map((Line) => (
+                    <Paper_Static_Line Line={Line} key={Line.id} />
                 ))}
             </Stack>
         </Box>
     );
 }
 
-function Paper_Line({State, Document, Line, Is_Last_Line})
+// 2. React: line child object -> Paper_Static_Line -> grey prewritten fake word spans.
+function Paper_Static_Line({Line})
 {
-    let Active_Word = Is_Last_Line ? Document.active_word : null;
+    return (
+        <HStack className="fake-line">
+            {Line.words.map((Word) => (
+                <span className={`fake-word ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
+            ))}
+        </HStack>
+    );
+}
+
+// 2. React: document typing child state -> Paper_Typing_Section -> ordered typed-line children.
+function Paper_Typing_Section({State, Document})
+{
+    return (
+        <>
+            {Document.typing_lines.map((Line, Index) => (
+                <Paper_Typing_Line
+                    State={State}
+                    Document={Document}
+                    Line={Line}
+                    Is_Active_Line={Index === Document.typing_lines.length - 1}
+                    key={Line.id}
+                />
+            ))}
+        </>
+    );
+}
+
+// 2. React: typing line child -> Paper_Typing_Line -> typed words, active word, cursor, and prediction ghost.
+function Paper_Typing_Line({State, Document, Line, Is_Active_Line})
+{
+    // 4. Consumption: The active typing line consumes committed typed words plus active_word so words stay in the player's section.
+    let Active_Word = Is_Active_Line ? Document.active_word : null;
     let Prediction_Units = Get_Word_Prediction_Units({
         Level: State.upgrades.word_prediction.level
     });
 
     return (
-        <HStack className={Active_Word || Is_Last_Line ? "fake-line active-line" : "fake-line"}>
+        <HStack className="fake-line active-line">
             {Line.words.map((Word) => (
-                <span className={`fake-word ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
+                <span className={`fake-word typed ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
             ))}
             {Active_Word ? (
                 <>
@@ -313,9 +367,13 @@ function Paper_Line({State, Document, Line, Is_Last_Line})
                     )}
                 </>
             ) : (
-                Is_Last_Line && (
+                Is_Active_Line && (
                     <>
-                        <span className="typing-blank" />
+                        <span className="typing-blank">
+                            {Document.instruction_visible && (
+                                <span className="blank-hint">Press any letter key to start working.</span>
+                            )}
+                        </span>
                         <span className="cursor" />
                     </>
                 )
@@ -324,6 +382,7 @@ function Paper_Line({State, Document, Line, Is_Last_Line})
     );
 }
 
+// 2. React: root state and action handlers -> Upgrade_Sidebar -> upgrade cards plus employee card.
 function Upgrade_Sidebar({State, On_Buy_Upgrade, Employee_Price, On_Hire_Employee})
 {
     return (
@@ -331,6 +390,7 @@ function Upgrade_Sidebar({State, On_Buy_Upgrade, Employee_Price, On_Hire_Employe
             <Text className="sidebar-title">Utilities</Text>
             {Object.entries(Upgrade_Definitions).map(([Upgrade_Id, Definition]) =>
             {
+                // 4. Consumption: Upgrade cards combine definition data, state level, price, and App action handlers.
                 let Level = State.upgrades[Upgrade_Id].level;
                 let Price = Get_Upgrade_Price({Upgrade_Id, State});
                 let Is_Unlocked = State.documents_completed >= Definition.unlock_documents;
@@ -363,6 +423,7 @@ function Upgrade_Sidebar({State, On_Buy_Upgrade, Employee_Price, On_Hire_Employe
     );
 }
 
+// 4. Consumption: upgrade id/level -> card effect text -> player-facing value also used by engine helpers.
 function Get_Upgrade_Effect_Text({Upgrade_Id, Level})
 {
     if (Upgrade_Id === "word_prediction")
@@ -373,6 +434,7 @@ function Get_Upgrade_Effect_Text({Upgrade_Id, Level})
     return Level > 0 ? `Fixes ${Get_Autocorrect_Limit({Level})} errors/doc` : "Fixes red errors";
 }
 
+// 2. React: root employee state -> Employee_Bar -> bottom worker empire counter.
 function Employee_Bar({State})
 {
     return (
@@ -384,6 +446,7 @@ function Employee_Bar({State})
     );
 }
 
+// 3. Debug: ui.debug_open -> Debug_Panel render -> command buttons feed App debug router.
 function Debug_Panel({On_Debug_Action})
 {
     return (

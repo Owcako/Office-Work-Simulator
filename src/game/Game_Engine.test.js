@@ -167,11 +167,11 @@ describe("core gameplay", () =>
 
         Math.random = Original_Random;
 
-        let Correctable_Words = State.document.lines
+        let Typed_Words = State.document.typing_lines
             .flatMap((Line) => Line.words)
+        let Correctable_Words = Typed_Words
             .filter((Word) => Word.correction_status === "corrected");
-        let Remaining_Errors = State.document.lines
-            .flatMap((Line) => Line.words)
+        let Remaining_Errors = Typed_Words
             .filter((Word) => Word.status === "error" && !Word.correction_timer);
 
         expect(State.document.autocorrect_used).toBe(1);
@@ -181,7 +181,7 @@ describe("core gameplay", () =>
 
         State = Apply_Frame({State, Delta_Seconds: Autocorrect_Delay_Seconds});
 
-        Correctable_Words = State.document.lines
+        Correctable_Words = State.document.typing_lines
             .flatMap((Line) => Line.words)
             .filter((Word) => Word.correction_status === "corrected");
 

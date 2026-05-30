@@ -107,6 +107,7 @@ button {
 }
 
 .camera-layer {
+    align-items: flex-start;
     display: flex;
     flex: 1;
     justify-content: center;
@@ -116,9 +117,10 @@ button {
 }
 
 .paper-stage {
-    height: 620px;
+    aspect-ratio: 1 / 1.414;
+    height: min(820px, calc(100vh - 190px));
+    overflow: visible;
     position: relative;
-    width: 500px;
 }
 
 .paper {
@@ -163,15 +165,23 @@ button {
 }
 
 .fake-word {
-    background: #151922;
+    background: #171c25;
     border-radius: 1px;
     display: inline-block;
     height: 7px;
     min-width: 7px;
 }
 
+.fake-word.prefill {
+    background: #b8bec8;
+}
+
 .fake-word.active {
     background: #1d2430;
+}
+
+.fake-word.typed {
+    background: #171c25;
 }
 
 .fake-word.error {
@@ -202,10 +212,20 @@ button {
 }
 
 .typing-blank {
-    border-bottom: 2px solid #2c3440;
     display: inline-block;
     height: 12px;
-    width: 80px;
+    position: relative;
+    width: 220px;
+}
+
+.blank-hint {
+    bottom: 12px;
+    color: #4b5b70;
+    font-size: 13px;
+    font-weight: 700;
+    left: 0;
+    position: absolute;
+    white-space: nowrap;
 }
 
 .money-overlay {
@@ -462,7 +482,7 @@ button {
 
 @keyframes paper-enter-left {
     from {
-        transform: translateX(-118%);
+        transform: translateX(-220vw);
     }
 
     to {
@@ -476,7 +496,7 @@ button {
     }
 
     to {
-        transform: translateX(118%);
+        transform: translateX(220vw);
     }
 }
 
