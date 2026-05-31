@@ -3,9 +3,11 @@ import {
     Calculate_Document_Payout,
     Calculate_Employee_Price,
     Calculate_Error_Count,
+    Calculate_Ribbon_Unlock_Letters,
     Autocorrect_Delay_Seconds,
     Create_Document,
     Create_Game_State,
+    Create_Prefilled_Lines,
     Create_Line,
     Done_Stamp_Seconds,
     Get_Autocorrect_Limit,
@@ -36,15 +38,27 @@ function Add_Money_Event({State, Amount, Label})
 }
 
 // 1. Creation: typing action -> active fake word child -> document typing_lines consumption; creates player-owned word objects for the current blank section.
-function Create_Fake_Word({State})
+function Create_Fake_Word({State, Allow_Partial = true})
 {
     // 1. Creation: The word stores its own size, status, and delayed correction data so React can render it without recalculating gameplay rules.
     let Target_Units = 2 + Math.floor(Math.random() * 8);
     let Error_Count = Calculate_Error_Count({Documents_Completed: State.documents_completed});
     let Should_Error = Error_Count > 0 && Math.random() < Math.min(0.32, Error_Count * 0.08);
     let Status = Should_Error ? "error" : "normal";
+    let Should_Partial = Allow_Partial
+        && State.document.type === "partial_word"
+        && State.document.partial_words_created < State.document.partial_words_target
+        && Math.random() < 0.45;
+    let Missing_Letters = Should_Partial ? 1 + Math.floor(Math.random() * Math.min(3, Target_Units - 1)) : 0;
     let Autocorrect_Limit = Get_Autocorrect_Limit({Level: State.upgrades.autocorrect.level});
     let Should_Autocorrect = Status === "error" && State.document.autocorrect_used < Autocorrect_Limit;
+
+    if (Should_Partial)
+    {
+        Status = "partial";
+        Should_Autocorrect = false;
+        State.document.partial_words_created += 1;
+    }
 
     if (Should_Autocorrect)
     {
@@ -56,8 +70,12 @@ function Create_Fake_Word({State})
         id: `word-${Date.now()}-${Math.random().toString(16).slice(2)}`,
         target_units: Target_Units,
         units: 0,
-        width: Target_Units * Width_Per_Unit,
+        full_length: Target_Units,
+        visible_length: Target_Units - Missing_Letters,
+        missing_letters: Missing_Letters,
+        width: (Target_Units - Missing_Letters) * Width_Per_Unit,
         status: Status,
+        visual_style: Should_Partial ? "partialSquareRight" : "rounded",
         ghost: false,
         correction_timer: Should_Autocorrect ? Autocorrect_Delay_Seconds : 0,
         correction_status: Should_Autocorrect
@@ -90,6 +108,12 @@ function Commit_Active_Word({State})
 
     Current_Line.words.push({...Word, units: Word.target_units});
     Current_Line.width += Needed_Width;
+
+    if (Word.status === "partial" && Word.missing_letters > 0)
+    {
+        State.document.progress -= Word.missing_letters;
+    }
+
     State.document.active_word = null;
 }
 
@@ -105,7 +129,7 @@ function Add_One_Input_Unit({State})
     State.document.instruction_visible = false;
     State.document.active_word.units += 1;
     State.document.typed_input_units += 1;
-    State.document.progress = Math.min(100, State.document.typed_input_units / State.document.required_input_units * 100);
+    State.document.progress += 100 / State.document.required_input_units;
 
     if (State.document.active_word.units >= State.document.active_word.target_units)
     {
@@ -128,7 +152,7 @@ export function Apply_Typing_Input({State, Input_Units, Is_Player_Input = true})
     {
         Add_One_Input_Unit({State: Next_State});
 
-        if (Next_State.document.progress >= 100)
+        if (Should_Complete_Document({State: Next_State}))
         {
             return Complete_Current_Document({State: Next_State});
         }
@@ -161,6 +185,30 @@ export function Apply_Typing_Input({State, Input_Units, Is_Player_Input = true})
     return Next_State;
 }
 
+// 3. Completion: progress or typed units -> one completion trigger -> shared by typing and ribbon actions.
+function Should_Complete_Document({State})
+{
+    return State.document.progress >= 100
+        || State.document.typed_input_units >= State.document.available_input_units;
+}
+
+// 1. Creation: completion/debug state -> next document child -> applies forced type and AI Structure level in one place.
+function Create_Next_Document({State, Documents_Completed})
+{
+    let Forced_Type = State.ui.forced_next_document_type;
+    let Document = Create_Document({
+        Documents_Completed,
+        Forced_Type,
+        AI_Structure_Level: State.upgrades.ai_structure.level
+    });
+
+    Document.instruction_visible = false;
+    Document.slide_key = Documents_Completed;
+    State.ui.forced_next_document_type = null;
+
+    return Document;
+}
+
 // 3. Completion: active document -> payout/state counters/incoming document -> App stamp and paper transition.
 export function Complete_Current_Document({State})
 {
@@ -179,14 +227,14 @@ export function Complete_Current_Document({State})
     Next_State.documents_completed = Next_Documents_Completed;
     Next_State.player_keypress_streak = 0;
     Next_State.document.completion_flash = 1;
-    Next_State.document.progress = 100;
     Next_State.ui.document_stamp = 1;
     Add_Money_Event({State: Next_State, Amount: Payout, Label: `+$${Payout}`});
     Next_State.ui.paper_phase = "stamp";
     Next_State.ui.paper_timer = 0;
-    Next_State.ui.incoming_document = Create_Document({Documents_Completed: Next_Documents_Completed});
-    Next_State.ui.incoming_document.instruction_visible = false;
-    Next_State.ui.incoming_document.slide_key = Next_Documents_Completed;
+    Next_State.ui.incoming_document = Create_Next_Document({
+        State: Next_State,
+        Documents_Completed: Next_Documents_Completed
+    });
     Next_State.ui.zoom = Next_Documents_Completed > 25 ? 0.75 : Next_Documents_Completed > 10 ? 0.9 : 1;
 
     return Next_State;
@@ -213,6 +261,10 @@ export function Buy_Upgrade({State, Upgrade_Id})
 
     Next_State.money -= Price;
     Next_State.upgrades[Upgrade_Id].level += 1;
+    if (Upgrade_Id === "template_libraries")
+    {
+        Next_State.upgrades.template_libraries.template_added_letters = Next_State.documents_completed;
+    }
     Next_State.ui.ribbon_events.push({
         id: `ribbon-${Date.now()}-${Upgrade_Id}`,
         upgrade_id: Upgrade_Id,
@@ -273,6 +325,7 @@ export function Apply_Frame({State, Delta_Seconds})
     // 3. Frame: Frame updates own time-based systems after any buffered input has already mutated the state.
     Update_Paper_Phase({State: Next_State, Delta_Seconds});
     Update_Autocorrect_Timers({State: Next_State, Delta_Seconds});
+    Update_AI_Structure({State: Next_State, Delta_Seconds});
 
     Next_State.employees.tick_timer += Delta_Seconds;
 
@@ -296,6 +349,7 @@ export function Apply_Frame({State, Delta_Seconds})
     Next_State.ui.employee_pulse = Math.max(0, Next_State.ui.employee_pulse - Delta_Seconds);
     Next_State.ui.document_stamp = Math.max(0, Next_State.ui.document_stamp - Delta_Seconds);
     Next_State.ui.ghost_timer = Math.max(0, Next_State.ui.ghost_timer - Delta_Seconds);
+    Next_State.ui.ai_structure_flash = Math.max(0, Next_State.ui.ai_structure_flash - Delta_Seconds);
     Next_State.document.completion_flash = Math.max(0, Next_State.document.completion_flash - Delta_Seconds);
 
     return Next_State;
@@ -325,6 +379,38 @@ function Update_Paper_Phase({State, Delta_Seconds})
         State.ui.paper_phase = "active";
         State.ui.paper_timer = 0;
     }
+}
+
+// 5. Feedback: AI Structure timer -> normal document layout -> player sees quick auto-format correction.
+function Update_AI_Structure({State, Delta_Seconds})
+{
+    if (State.document.type !== "numbered_structure" || State.document.ai_structure_timer <= 0)
+    {
+        return;
+    }
+
+    State.document.ai_structure_timer -= Delta_Seconds;
+
+    if (State.document.ai_structure_timer > 0)
+    {
+        return;
+    }
+
+    State.document.type = "normal";
+    State.document.available_input_units = State.document.required_input_units;
+    State.document.lines = Create_Prefilled_Lines({
+        Documents_Completed: State.documents_completed,
+        Line_Count: 4,
+        Start_Index: 0
+    });
+    State.document.trailing_lines = Create_Prefilled_Lines({
+        Documents_Completed: State.documents_completed + 4,
+        Line_Count: 7,
+        Start_Index: 5
+    });
+    State.document.typing_lines = [Create_Line({Index: 4})];
+    State.document.active_word = null;
+    State.ui.ai_structure_flash = 1;
 }
 
 // 5. Feedback: autocorrect timers -> word status changes -> App uses existing error/corrected styles.
@@ -386,12 +472,200 @@ export function Buy_All_Debug_Upgrades({State})
     Object.keys(Upgrade_Definitions).forEach((Upgrade_Id) =>
     {
         Next_State.upgrades[Upgrade_Id].level += 1;
+        if (Upgrade_Id === "template_libraries")
+        {
+            Next_State.upgrades.template_libraries.template_added_letters = Next_State.documents_completed;
+        }
         Next_State.ui.ribbon_events.push({
             id: `debug-ribbon-${Date.now()}-${Upgrade_Id}`,
             upgrade_id: Upgrade_Id,
             age: 0
         });
     });
+
+    return Next_State;
+}
+
+// 3. Ribbon: root state -> current action summaries -> ribbon UI and debug inspection.
+export function Get_Ribbon_Actions({State})
+{
+    return ["text_expansion", "template_libraries"]
+        .filter((Upgrade_Id) => State.upgrades[Upgrade_Id].level > 0)
+        .map((Upgrade_Id) =>
+        {
+            let Level = State.upgrades[Upgrade_Id].level;
+            let Available_At = Calculate_Ribbon_Unlock_Letters({
+                Required_Input_Letters: State.document.required_input_units,
+                Upgrade_Level: Level
+            });
+            let Uses_Used = Upgrade_Id === "text_expansion"
+                ? State.document.text_expansion_uses
+                : State.document.template_libraries_uses;
+            let Uses_Remaining = Math.max(0, Level - Uses_Used);
+
+            return {
+                id: Upgrade_Id,
+                label: Upgrade_Definitions[Upgrade_Id].name,
+                upgradeLevel: Level,
+                usesRemainingThisDocument: Uses_Remaining,
+                availableAtTypedLetters: Available_At,
+                enabled: State.ui.paper_phase === "active"
+                    && Uses_Remaining > 0
+                    && State.document.typed_input_units >= Available_At
+            };
+        });
+}
+
+// 3. Ribbon: Text Expansion click -> partial words restored -> progress and completion update.
+export function Use_Text_Expansion({State})
+{
+    let Next_State = Clone_State({State});
+    let Action = Get_Ribbon_Actions({State: Next_State}).find((Item) => Item.id === "text_expansion");
+
+    if (!Action || !Action.enabled)
+    {
+        return Next_State;
+    }
+
+    let Restored = 0;
+    let Restore_Word = ({Word}) =>
+    {
+        if (Word.status !== "partial" || Word.missing_letters <= 0)
+        {
+            return Word;
+        }
+
+        Restored += Word.missing_letters;
+
+        return {
+            ...Word,
+            visible_length: Word.full_length,
+            missing_letters: 0,
+            width: Word.full_length * Width_Per_Unit,
+            status: "normal",
+            visual_style: "rounded"
+        };
+    };
+
+    Next_State.document.lines = Next_State.document.lines.map((Line) => ({
+        ...Line,
+        words: Line.words.map((Word) => Restore_Word({Word}))
+    }));
+    Next_State.document.typing_lines = Next_State.document.typing_lines.map((Line) => ({
+        ...Line,
+        words: Line.words.map((Word) => Restore_Word({Word}))
+    }));
+
+    if (Next_State.document.active_word)
+    {
+        Next_State.document.active_word = Restore_Word({Word: Next_State.document.active_word});
+    }
+
+    Next_State.document.progress += Restored;
+    Next_State.document.text_expansion_uses += 1;
+    Next_State.ui.ribbon_events.push({
+        id: `text-expansion-${Date.now()}`,
+        upgrade_id: "text_expansion",
+        age: 0
+    });
+
+    if (Should_Complete_Document({State: Next_State}))
+    {
+        return Complete_Current_Document({State: Next_State});
+    }
+
+    return Next_State;
+}
+
+// 3. Ribbon: Template Libraries click -> yellow bonus chunk -> progress and completion update.
+export function Use_Template_Libraries({State})
+{
+    let Next_State = Clone_State({State});
+    let Action = Get_Ribbon_Actions({State: Next_State}).find((Item) => Item.id === "template_libraries");
+
+    if (!Action || !Action.enabled)
+    {
+        return Next_State;
+    }
+
+    let Added_Letters = Math.max(1, Next_State.upgrades.template_libraries.template_added_letters);
+    let Line = Next_State.document.typing_lines[Next_State.document.typing_lines.length - 1];
+    let Width = Math.max(18, Math.min(Max_Line_Width, Added_Letters * Width_Per_Unit));
+    let Bonus_Word = {
+        id: `template-${Date.now()}-${Math.random().toString(16).slice(2)}`,
+        target_units: Added_Letters,
+        units: Added_Letters,
+        full_length: Added_Letters,
+        visible_length: Added_Letters,
+        missing_letters: 0,
+        width: Width,
+        status: "bonus",
+        visual_style: "yellowBonus",
+        ghost: false
+    };
+    let Needed_Width = Line.words.length > 0 ? Width + Space_Width : Width;
+
+    if (Line.width + Needed_Width > Max_Line_Width)
+    {
+        Line = Create_Line({Index: Next_State.document.typing_lines.length});
+        Next_State.document.typing_lines.push(Line);
+        Needed_Width = Width;
+    }
+
+    Line.words.push(Bonus_Word);
+    Line.width += Needed_Width;
+    Next_State.document.progress += Added_Letters;
+    Next_State.document.template_libraries_uses += 1;
+    Next_State.ui.ribbon_events.push({
+        id: `template-${Date.now()}`,
+        upgrade_id: "template_libraries",
+        age: 0
+    });
+
+    if (Should_Complete_Document({State: Next_State}))
+    {
+        return Complete_Current_Document({State: Next_State});
+    }
+
+    return Next_State;
+}
+
+// 3. Debug: debug panel -> upgrade ownership -> unlock current-scope additions without changing wallet.
+export function Unlock_Debug_Upgrade({State, Upgrade_Id})
+{
+    let Next_State = Clone_State({State});
+
+    if (!Next_State.upgrades[Upgrade_Id])
+    {
+        return Next_State;
+    }
+
+    Next_State.upgrades[Upgrade_Id].level = Math.max(1, Next_State.upgrades[Upgrade_Id].level);
+
+    if (Upgrade_Id === "template_libraries")
+    {
+        Next_State.upgrades.template_libraries.template_added_letters = Next_State.documents_completed;
+    }
+
+    return Next_State;
+}
+
+// 3. Debug: selected next document type -> completion generator override.
+export function Force_Next_Document_Type({State, Document_Type})
+{
+    let Next_State = Clone_State({State});
+
+    Next_State.ui.forced_next_document_type = Document_Type;
+
+    return Next_State;
+}
+
+// 3. Debug: current progress mutation -> progress bar/overflow tests.
+export function Force_Progress({State, Progress})
+{
+    let Next_State = Clone_State({State});
+
+    Next_State.document.progress = Progress;
 
     return Next_State;
 }

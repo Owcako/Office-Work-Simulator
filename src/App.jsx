@@ -7,6 +7,7 @@ import {
     Calculate_Employee_Price,
     Create_Game_State,
     Get_Autocorrect_Limit,
+    Get_Progress_Segments,
     Get_Upgrade_Price,
     Get_Word_Prediction_Units,
     Is_Valid_Typing_Key,
@@ -22,10 +23,16 @@ import {
     Buy_All_Debug_Upgrades,
     Buy_Upgrade,
     Complete_Current_Document,
+    Force_Next_Document_Type,
+    Force_Progress,
+    Get_Ribbon_Actions,
     Hire_Employee,
     Reset_Game,
     Set_Employee_Count,
-    Toggle_Debug
+    Toggle_Debug,
+    Unlock_Debug_Upgrade,
+    Use_Template_Libraries,
+    Use_Text_Expansion
 } from "./game/Game_Engine.js";
 
 // 2. React: root App owns state/buffers -> passes state and handlers to Office_Work_View -> child components only consume props.
@@ -124,6 +131,25 @@ function App()
         Set_Game_State((State) => Hire_Employee({State}));
     }
 
+    // 3. Ribbon: ribbon click -> App handler -> matching engine document action.
+    function Handle_Ribbon_Action({Action_Id})
+    {
+        Set_Game_State((State) =>
+        {
+            if (Action_Id === "text_expansion")
+            {
+                return Use_Text_Expansion({State});
+            }
+
+            if (Action_Id === "template_libraries")
+            {
+                return Use_Template_Libraries({State});
+            }
+
+            return State;
+        });
+    }
+
     // 3. Debug: Debug_Panel button -> App command router -> matching engine/debug action.
     function Handle_Debug_Action({Action})
     {
@@ -154,6 +180,56 @@ function App()
                 return Set_Employee_Count({State, Count: 100});
             }
 
+            if (Action === "unlock_text_expansion")
+            {
+                return Unlock_Debug_Upgrade({State, Upgrade_Id: "text_expansion"});
+            }
+
+            if (Action === "unlock_template_libraries")
+            {
+                return Unlock_Debug_Upgrade({State, Upgrade_Id: "template_libraries"});
+            }
+
+            if (Action === "unlock_ai_structure")
+            {
+                return Unlock_Debug_Upgrade({State, Upgrade_Id: "ai_structure"});
+            }
+
+            if (Action === "force_normal")
+            {
+                return Force_Next_Document_Type({State, Document_Type: "normal"});
+            }
+
+            if (Action === "force_partial")
+            {
+                return Force_Next_Document_Type({State, Document_Type: "partial_word"});
+            }
+
+            if (Action === "force_numbered")
+            {
+                return Force_Next_Document_Type({State, Document_Type: "numbered_structure"});
+            }
+
+            if (Action === "near_complete")
+            {
+                return Force_Progress({State, Progress: 96});
+            }
+
+            if (Action === "overflow")
+            {
+                return Force_Progress({State, Progress: 135});
+            }
+
+            if (Action === "use_text_expansion")
+            {
+                return Use_Text_Expansion({State});
+            }
+
+            if (Action === "use_template_libraries")
+            {
+                return Use_Template_Libraries({State});
+            }
+
             if (Action === "toggle")
             {
                 return Toggle_Debug({State});
@@ -169,17 +245,19 @@ function App()
             State={Game_State}
             On_Buy_Upgrade={Handle_Buy_Upgrade}
             On_Hire_Employee={Handle_Hire_Employee}
+            On_Ribbon_Action={Handle_Ribbon_Action}
             On_Debug_Action={Handle_Debug_Action}
         />
     );
 }
 
 // 2. React: Office_Work_View receives root state -> splits data into overlays/editor/sidebar/bottom bar; this is the top-level presentational parent.
-function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Action})
+function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Ribbon_Action, On_Debug_Action})
 {
     // 4. Consumption: Derived display values are calculated at the view boundary before being passed to child UI sections.
     let Employee_Price = Calculate_Employee_Price({Employees_Count: State.employees.count});
-    let Progress = Math.round(State.document.progress);
+    let Progress_Segments = Get_Progress_Segments({Progress: State.document.progress});
+    let Ribbon_Actions = Get_Ribbon_Actions({State});
 
     return (
         <Box className="app-shell">
@@ -190,29 +268,19 @@ function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Act
                 <Text className="title-text">Office Work Simulator</Text>
             </Box>
             <Box className="ribbon-bar">
-                <HStack className="ribbon-left">
-                    <Button size="sm" variant="ghost">File</Button>
-                    <Button size="sm" variant="ghost">Review</Button>
-                    <Button size="sm" variant="ghost">Submit</Button>
-                </HStack>
+                <HStack className="ribbon-left" />
                 <HStack className="ribbon-tools">
-                    {Object.entries(Upgrade_Definitions).map(([Upgrade_Id, Definition]) =>
+                    {Ribbon_Actions.map((Action) =>
                     {
-                        let Level = State.upgrades[Upgrade_Id].level;
-                        let Is_Unlocked = State.documents_completed >= Definition.unlock_documents;
-
-                        if (!Is_Unlocked || Level <= 0)
-                        {
-                            return null;
-                        }
-
                         return (
-                            <Box
-                                className={`ribbon-tool ${State.ui.ribbon_events.some((Event) => Event.upgrade_id === Upgrade_Id) ? "print-pop" : ""}`}
-                                key={Upgrade_Id}
+                            <Button
+                                className={`ribbon-tool ${State.ui.ribbon_events.some((Event) => Event.upgrade_id === Action.id) ? "print-pop" : ""}`}
+                                disabled={!Action.enabled}
+                                key={Action.id}
+                                onClick={() => On_Ribbon_Action({Action_Id: Action.id})}
                             >
-                                {Definition.name} L{Level}
-                            </Box>
+                                {Action.label} L{Action.upgradeLevel} ({Action.usesRemainingThisDocument})
+                            </Button>
                         );
                     })}
                 </HStack>
@@ -220,7 +288,8 @@ function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Act
             <Box className="workspace">
                 <Box className="editor-zone">
                     <Box className="progress-track">
-                        <Box className="progress-fill" style={{width: `${Progress}%`}} />
+                        <Box className="progress-fill" style={{width: `${Progress_Segments.normal_progress}%`}} />
+                        <Box className="progress-overflow" style={{width: `${Math.min(100, Progress_Segments.overflow_progress)}%`}} />
                     </Box>
                     <Box className="camera-layer" style={{transform: `scale(${State.ui.zoom})`}}>
                         <Paper_Document State={State} />
@@ -229,7 +298,7 @@ function Office_Work_View({State, On_Buy_Upgrade, On_Hire_Employee, On_Debug_Act
                 <Upgrade_Sidebar State={State} On_Buy_Upgrade={On_Buy_Upgrade} Employee_Price={Employee_Price} On_Hire_Employee={On_Hire_Employee} />
             </Box>
             <Employee_Bar State={State} />
-            {State.ui.debug_open && <Debug_Panel On_Debug_Action={On_Debug_Action} />}
+            {State.ui.debug_open && <Debug_Panel State={State} On_Debug_Action={On_Debug_Action} />}
             <button className="debug-fallback" onClick={() => On_Debug_Action({Action: "toggle"})} aria-label="Hidden debug fallback" />
         </Box>
     );
@@ -292,8 +361,11 @@ function Paper_Document({State})
 function Paper_Surface({State, Document, Motion_Class, Show_Stamp})
 {
     return (
-        <Box className={`paper ${Motion_Class} document-${Document.slide_key}`}>
+        <Box className={`paper ${Motion_Class} document-${Document.slide_key} ${Document.type === "numbered_structure" ? "structured-paper" : ""}`}>
             {Show_Stamp && <Box className="done-stamp">DONE</Box>}
+            {State.ui.ai_structure_flash > 0 && Document.type === "normal" && (
+                <Box className="ai-flash">AI Structure</Box>
+            )}
             {Document.instruction_visible && (
                 <Box className="first-instruction">Press any letter key to start working.</Box>
             )}
@@ -315,9 +387,10 @@ function Paper_Surface({State, Document, Motion_Class, Show_Stamp})
 function Paper_Static_Line({Line})
 {
     return (
-        <HStack className="fake-line">
+        <HStack className={`fake-line ${Line.layout || ""}`}>
+            {Line.number && <span className="line-number">{Line.number}.</span>}
             {Line.words.map((Word) => (
-                <span className={`fake-word ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
+                <span className={`fake-word ${Word.status} ${Word.visual_style || ""}`} style={{width: `${Word.width}px`}} key={Word.id} />
             ))}
         </HStack>
     );
@@ -353,13 +426,13 @@ function Paper_Typing_Line({State, Document, Line, Is_Active_Line})
     return (
         <HStack className="fake-line active-line">
             {Line.words.map((Word) => (
-                <span className={`fake-word typed ${Word.status}`} style={{width: `${Word.width}px`}} key={Word.id} />
+                <span className={`fake-word typed ${Word.status} ${Word.visual_style || ""}`} style={{width: `${Word.width}px`}} key={Word.id} />
             ))}
             {Active_Word ? (
                 <>
                     <span
-                        className={`fake-word active ${Active_Word.status}`}
-                        style={{width: `${Math.max(8, Active_Word.units * 6)}px`}}
+                        className={`fake-word active ${Active_Word.status} ${Active_Word.visual_style || ""}`}
+                        style={{width: `${Math.max(8, Math.min(Active_Word.visible_length, Active_Word.units) * 6)}px`}}
                     />
                     <span className="cursor" />
                     {State.ui.ghost_timer > 0 && Prediction_Units > 0 && (
@@ -431,7 +504,22 @@ function Get_Upgrade_Effect_Text({Upgrade_Id, Level})
         return Level > 0 ? `Predicts ${Get_Word_Prediction_Units({Level})} units` : "Adds ghost text";
     }
 
-    return Level > 0 ? `Fixes ${Get_Autocorrect_Limit({Level})} errors/doc` : "Fixes red errors";
+    if (Upgrade_Id === "autocorrect")
+    {
+        return Level > 0 ? `Fixes ${Get_Autocorrect_Limit({Level})} errors/doc` : "Fixes red errors";
+    }
+
+    if (Upgrade_Id === "text_expansion")
+    {
+        return Level > 0 ? `${Level} repairs/doc` : "Repairs partial words";
+    }
+
+    if (Upgrade_Id === "template_libraries")
+    {
+        return Level > 0 ? `${Level} inserts/doc` : "Inserts bonus chunks";
+    }
+
+    return Level > 0 ? "Auto-fixes structure" : "Fixes numbered docs";
 }
 
 // 2. React: root employee state -> Employee_Bar -> bottom worker empire counter.
@@ -447,16 +535,37 @@ function Employee_Bar({State})
 }
 
 // 3. Debug: ui.debug_open -> Debug_Panel render -> command buttons feed App debug router.
-function Debug_Panel({On_Debug_Action})
+function Debug_Panel({State, On_Debug_Action})
 {
+    let Ribbon_Actions = Get_Ribbon_Actions({State});
+
     return (
         <Box className="debug-panel">
             <Text className="debug-title">Debug</Text>
+            <Text className="debug-line">Required {State.document.required_input_units}</Text>
+            <Text className="debug-line">Typed {State.document.typed_input_units}</Text>
+            <Text className="debug-line">Progress {Math.round(State.document.progress)}%</Text>
+            <Text className="debug-line">Type {State.document.type}</Text>
+            {Ribbon_Actions.map((Action) => (
+                <Text className="debug-line" key={Action.id}>
+                    {Action.label}: {Action.enabled ? "ready" : "locked"} / {Action.usesRemainingThisDocument} uses / at {Action.availableAtTypedLetters}
+                </Text>
+            ))}
             <Button size="sm" onClick={() => On_Debug_Action({Action: "money"})}>Add $1000</Button>
             <Button size="sm" onClick={() => On_Debug_Action({Action: "complete"})}>Complete current document instantly</Button>
             <Button size="sm" onClick={() => On_Debug_Action({Action: "employees"})}>Add 10 employees</Button>
             <Button size="sm" onClick={() => On_Debug_Action({Action: "upgrades"})}>Buy +1 level of each implemented upgrade</Button>
             <Button size="sm" onClick={() => On_Debug_Action({Action: "hundred"})}>Set employee count to 100</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "unlock_text_expansion"})}>Unlock Text Expansion</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "unlock_template_libraries"})}>Unlock Template Libraries</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "unlock_ai_structure"})}>Unlock AI Structure</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "force_normal"})}>Force next normal document</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "force_partial"})}>Force next partial-word document</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "force_numbered"})}>Force next numbered document</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "near_complete"})}>Force progress near 100%</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "overflow"})}>Force progress overflow</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "use_text_expansion"})}>Trigger Text Expansion</Button>
+            <Button size="sm" onClick={() => On_Debug_Action({Action: "use_template_libraries"})}>Trigger Template Libraries</Button>
             <Button size="sm" onClick={() => On_Debug_Action({Action: "reset"})}>Reset all game state</Button>
         </Box>
     );
